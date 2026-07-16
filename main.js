@@ -119,13 +119,46 @@ var ConflictResolver = class {
     this.app = app;
     this.settings = settings;
   }
-  listConflictFiles() {
-    return this.app.vault.getFiles().filter((file) => file.name.includes(".sync-conflict-"));
+  /**
+   * Obsidian's vault.getFiles() does NOT include `.obsidian/` — scan the
+   * config folder via the adapter, plus vault files for note conflicts.
+   */
+  async listConflictPaths() {
+    const found = /* @__PURE__ */ new Set();
+    for (const file of this.app.vault.getFiles()) {
+      if (file.name.includes(".sync-conflict-")) {
+        found.add(file.path);
+      }
+    }
+    await this.walkAdapterForConflicts(".obsidian", found);
+    return [...found].sort();
+  }
+  async walkAdapterForConflicts(dir, out) {
+    var _a, _b;
+    const adapter = this.app.vault.adapter;
+    if (!await adapter.exists(dir)) return;
+    let listing;
+    try {
+      listing = await adapter.list(dir);
+    } catch (e) {
+      return;
+    }
+    for (const file of listing.files) {
+      const name = (_a = file.split("/").pop()) != null ? _a : file;
+      if (name.includes(".sync-conflict-")) {
+        out.add(file);
+      }
+    }
+    for (const folder of listing.folders) {
+      const name = (_b = folder.split("/").pop()) != null ? _b : folder;
+      if (name === "node_modules" || name === ".git") continue;
+      await this.walkAdapterForConflicts(folder, out);
+    }
   }
   async resolveAll() {
     const results = [];
-    for (const file of this.listConflictFiles()) {
-      results.push(await this.resolveConflict(file.path));
+    for (const path of await this.listConflictPaths()) {
+      results.push(await this.resolveConflict(path));
     }
     return results;
   }
@@ -174,14 +207,7 @@ var ConflictResolver = class {
       }
       const merged = mergeJsonDocuments(baseJson, conflictJson);
       await adapter.write(parsed.basePath, formatJson(merged));
-      const conflictFile = this.app.vault.getAbstractFileByPath(parsed.conflictPath);
-      if (conflictFile instanceof import_obsidian.TFile) {
-        if (this.settings.trashConflictFiles) {
-          await this.app.fileManager.trashFile(conflictFile);
-        } else {
-          await adapter.remove(parsed.conflictPath);
-        }
-      }
+      await this.removeConflictFile(parsed.conflictPath);
       return {
         conflictPath,
         basePath: parsed.basePath,
@@ -195,6 +221,17 @@ var ConflictResolver = class {
         merged: false,
         reason: message
       };
+    }
+  }
+  async removeConflictFile(path) {
+    const adapter = this.app.vault.adapter;
+    const abstract = this.app.vault.getAbstractFileByPath(path);
+    if (abstract instanceof import_obsidian.TFile && this.settings.trashConflictFiles) {
+      await this.app.fileManager.trashFile(abstract);
+      return;
+    }
+    if (await adapter.exists(path)) {
+      await adapter.remove(path);
     }
   }
 };
@@ -269,7 +306,9 @@ var SyncthingConflictMergePlugin = class extends import_obsidian.Plugin {
       }
       return;
     }
-    const names = merged.map((r) => r.basePath.split("/").pop()).filter(Boolean).join(", ");
+    const names = [...new Set(
+      merged.map((r) => r.basePath.split("/").pop()).filter(Boolean)
+    )].join(", ");
     if (this.settings.notifyOnMerge || manual) {
       new import_obsidian.Notice(`Syncthing Merge: merged ${merged.length} file(s): ${names}`);
     }
@@ -312,7 +351,9 @@ var SyncthingMergeSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian.Setting(containerEl).setName("Move conflict files to trash").setDesc("After a successful merge, trash the .sync-conflict file.").addToggle(
+    new import_obsidian.Setting(containerEl).setName("Move conflict files to trash").setDesc(
+      "After a successful merge, trash vault files; config-folder conflicts are deleted."
+    ).addToggle(
       (toggle) => toggle.setValue(this.plugin.settings.trashConflictFiles).onChange(async (value) => {
         this.plugin.settings.trashConflictFiles = value;
         await this.plugin.saveSettings();

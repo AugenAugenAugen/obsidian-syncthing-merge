@@ -12,6 +12,17 @@ Auto-merges Syncthing `.sync-conflict-*` files for Obsidian settings JSON (`app.
 2. `AugenAugenAugen/obsidian-syncthing-merge`
 3. Enable **Syncthing Conflict Merge**
 
+BRAT reads `manifest.json` on `main`, then downloads `main.js`, `manifest.json`, and `styles.css` from the matching GitHub **Release** (tag = version, e.g. `0.1.0`).
+
+## Releases
+
+Push a semver tag (same as `manifest.json` version). GitHub Actions builds and uploads release assets:
+
+```bash
+npm version patch   # or edit manifest.json
+git push && git push --tags
+```
+
 ## Manual install
 
 ```bash

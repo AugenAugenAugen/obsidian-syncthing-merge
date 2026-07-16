@@ -27,16 +27,56 @@ export class ConflictResolver {
 		private readonly settings: SyncthingMergeSettings,
 	) {}
 
-	listConflictFiles(): TFile[] {
-		return this.app.vault
-			.getFiles()
-			.filter((file) => file.name.includes(".sync-conflict-"));
+	/**
+	 * Obsidian's vault.getFiles() does NOT include `.obsidian/` — scan the
+	 * config folder via the adapter, plus vault files for note conflicts.
+	 */
+	async listConflictPaths(): Promise<string[]> {
+		const found = new Set<string>();
+
+		for (const file of this.app.vault.getFiles()) {
+			if (file.name.includes(".sync-conflict-")) {
+				found.add(file.path);
+			}
+		}
+
+		await this.walkAdapterForConflicts(".obsidian", found);
+		return [...found].sort();
+	}
+
+	private async walkAdapterForConflicts(
+		dir: string,
+		out: Set<string>,
+	): Promise<void> {
+		const adapter = this.app.vault.adapter;
+		if (!(await adapter.exists(dir))) return;
+
+		let listing: { files: string[]; folders: string[] };
+		try {
+			listing = await adapter.list(dir);
+		} catch {
+			return;
+		}
+
+		for (const file of listing.files) {
+			const name = file.split("/").pop() ?? file;
+			if (name.includes(".sync-conflict-")) {
+				out.add(file);
+			}
+		}
+
+		for (const folder of listing.folders) {
+			const name = folder.split("/").pop() ?? folder;
+			// Skip huge trees; conflicts there are irrelevant for settings merge
+			if (name === "node_modules" || name === ".git") continue;
+			await this.walkAdapterForConflicts(folder, out);
+		}
 	}
 
 	async resolveAll(): Promise<MergeResult[]> {
 		const results: MergeResult[] = [];
-		for (const file of this.listConflictFiles()) {
-			results.push(await this.resolveConflict(file.path));
+		for (const path of await this.listConflictPaths()) {
+			results.push(await this.resolveConflict(path));
 		}
 		return results;
 	}
@@ -92,15 +132,7 @@ export class ConflictResolver {
 
 			const merged = mergeJsonDocuments(baseJson, conflictJson);
 			await adapter.write(parsed.basePath, formatJson(merged));
-
-			const conflictFile = this.app.vault.getAbstractFileByPath(parsed.conflictPath);
-			if (conflictFile instanceof TFile) {
-				if (this.settings.trashConflictFiles) {
-					await this.app.fileManager.trashFile(conflictFile);
-				} else {
-					await adapter.remove(parsed.conflictPath);
-				}
-			}
+			await this.removeConflictFile(parsed.conflictPath);
 
 			return {
 				conflictPath,
@@ -115,6 +147,19 @@ export class ConflictResolver {
 				merged: false,
 				reason: message,
 			};
+		}
+	}
+
+	private async removeConflictFile(path: string): Promise<void> {
+		const adapter = this.app.vault.adapter;
+		const abstract = this.app.vault.getAbstractFileByPath(path);
+		if (abstract instanceof TFile && this.settings.trashConflictFiles) {
+			await this.app.fileManager.trashFile(abstract);
+			return;
+		}
+		// Config-folder conflicts are not vault TFiles — remove on disk
+		if (await adapter.exists(path)) {
+			await adapter.remove(path);
 		}
 	}
 }
@@ -203,10 +248,11 @@ export default class SyncthingConflictMergePlugin extends Plugin {
 			return;
 		}
 
-		const names = merged
-			.map((r) => r.basePath.split("/").pop())
-			.filter(Boolean)
-			.join(", ");
+		const names = [...new Set(
+			merged
+				.map((r) => r.basePath.split("/").pop())
+				.filter(Boolean),
+		)].join(", ");
 
 		if (this.settings.notifyOnMerge || manual) {
 			new Notice(`Syncthing Merge: merged ${merged.length} file(s): ${names}`);
@@ -284,7 +330,9 @@ class SyncthingMergeSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Move conflict files to trash")
-			.setDesc("After a successful merge, trash the .sync-conflict file.")
+			.setDesc(
+				"After a successful merge, trash vault files; config-folder conflicts are deleted.",
+			)
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.trashConflictFiles)

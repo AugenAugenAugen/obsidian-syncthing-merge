@@ -1,7 +1,7 @@
 {
 	"id": "syncthing-conflict-merge",
 	"name": "Syncthing Conflict Merge",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"minAppVersion": "1.5.0",
 	"description": "Auto-merge Syncthing .sync-conflict files for Obsidian settings JSON (app.json, plugin data, etc.).",
 	"author": "newas",
