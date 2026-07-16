@@ -1,0 +1,19 @@
+{
+	"name": "obsidian-syncthing-merge",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "node esbuild.config.mjs",
+		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@types/node": "^20.19.0",
+		"esbuild": "^0.25.0",
+		"obsidian": "latest",
+		"tslib": "^2.8.0",
+		"typescript": "^5.8.0",
+		"vitest": "^3.0.0"
+	}
+}
